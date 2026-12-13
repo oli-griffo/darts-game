@@ -402,7 +402,7 @@ ${said.slice(-6).join('\n') || 'none'}`;
       const text = clean(r.text || '');
       if (!text) return;
       said.push(text); setSay({text, by, n}); save();
-      if (voice) speakLine(String(r.text).replace(/^["'\s]+|["'\s]+$/g, ''), comVoice(V), true);
+      if (voice) speakLine(String(r.text).replace(/^["'\s]+|["'\s]+$/g, ''), Object.assign(comVoice(V), {stream: true, pause: 350}), true);
     })
     .catch(err => { if (err && err.code === 'not_granted') { sampler = null; setSay(null); } else if (err && err.name !== 'AbortError') console.warn('commentary failed', err); });
 }
@@ -420,7 +420,7 @@ function ukVoices() {
 }
 function speakLine(text, opt = {}, queue) {
   const pick = opt.voice || 'claude:rounded';
-  if (pick.startsWith('el:') && keys.eleven) { elSay(text, pick.slice(3), queue, opt.fast); return; }
+  if (pick.startsWith('el:') && keys.eleven) { elSay(text, pick.slice(3), Object.assign({}, opt, {queue})); return; }
   text = text.replace(/\[[^\]]{1,24}\]\s*/g, '');
   if (tts && !pick.startsWith('device:')) {
     const v = pick.replace('claude:', ''), line = [{text, rate: opt.rate, language: 'en'}];
@@ -469,20 +469,60 @@ function unlockAudio() {
   try { player.muted = true; player.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQQAAAAAAAAA'; const p = player.play(); p && p.then(() => { player.pause(); player.muted = false; }).catch(() => { player.muted = false; }); } catch (e) {}
 }
 const clipCache = new Map();
-function cached(text, id, m) {
-  const k = m + '|' + id + '|' + text;
-  if (!clipCache.has(k)) { const p = elFetch(text, id, m); clipCache.set(k, p); p.catch(() => clipCache.delete(k)); }
+function cached(text, id, m, speed) {
+  const k = m + '|' + id + '|' + speed + '|' + text;
+  if (!clipCache.has(k)) { const p = elFetch(text, id, m, speed); clipCache.set(k, p); p.catch(() => clipCache.delete(k)); }
   return clipCache.get(k);
 }
-async function elFetch(text, id, model) {
-  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(id)}?output_format=mp3_44100_128`, {
-    method: 'POST', headers: {'xi-api-key': keys.eleven, 'Content-Type': 'application/json', Accept: 'audio/mpeg'},
-    body: JSON.stringify({text, model_id: model, voice_settings: {stability: model === 'eleven_v3' ? 0.5 : 0.3, similarity_boost: 0.8, style: 0.6, use_speaker_boost: true}}),
+const elBody = (text, model, speed) => JSON.stringify({text, model_id: model, voice_settings: {stability: model === 'eleven_v3' ? 0.5 : 0.3, similarity_boost: 0.8, style: 0.6, use_speaker_boost: true, speed: speed || 1}});
+async function elRequest(text, id, model, speed, stream) {
+  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(id)}${stream ? '/stream' : ''}?output_format=mp3_44100_128`, {
+    method: 'POST', headers: {'xi-api-key': keys.eleven, 'Content-Type': 'application/json', Accept: 'audio/mpeg'}, body: elBody(text, model, speed),
   });
   if (!res.ok) { let m = ''; try { const j = await res.json(); m = j.detail?.message || j.detail?.status || JSON.stringify(j.detail || j); } catch (e) {} throw new Error('ElevenLabs said ' + res.status + (m ? ': ' + m : '')); }
-  const b = await res.blob();
+  return res;
+}
+async function elFetch(text, id, model, speed) {
+  const b = await (await elRequest(text, id, model, speed)).blob();
   if (!b.size) throw new Error('ElevenLabs sent back no audio');
   return b;
+}
+// Streaming: start downloading now, start playing as soon as the first audio arrives.
+function elStream(text, id, model, speed) {
+  const st = {chunks: [], ended: false, wake: () => {}};
+  st.ready = elRequest(text, id, model, speed, true).then(async res => {
+    const rd = res.body.getReader();
+    for (;;) { const {value, done} = await rd.read(); if (done) break; st.chunks.push(value); st.wake(); }
+    st.ended = true; st.wake();
+  });
+  st.ready.catch(() => {});
+  return st;
+}
+const MS = window.ManagedMediaSource || window.MediaSource;
+const canStream = !!(MS && MS.isTypeSupported && MS.isTypeSupported('audio/mpeg') && window.ReadableStream);
+function playStream(st) {
+  if (!canStream) return st.ready.then(() => playBlob(new Blob(st.chunks, {type: 'audio/mpeg'})));
+  return new Promise((done, fail) => {
+    const ms = new MS(), url = URL.createObjectURL(ms);
+    player.disableRemotePlayback = true; player.muted = false; player.src = url;
+    const finish = () => { URL.revokeObjectURL(url); done(); };
+    player.onended = finish;
+    player.onerror = () => { URL.revokeObjectURL(url); fail(new Error('The phone could not play the audio')); };
+    st.ready.catch(err => { if (!st.chunks.length) { URL.revokeObjectURL(url); fail(err); } else if (ms.readyState === 'open') try { ms.endOfStream(); } catch (e) {} });
+    ms.addEventListener('sourceopen', () => {
+      const sb = ms.addSourceBuffer('audio/mpeg'); let i = 0, started = false;
+      const pump = () => {
+        if (sb.updating || ms.readyState !== 'open') return;
+        if (i < st.chunks.length) {
+          const part = st.chunks.slice(i); i = st.chunks.length;
+          const buf = new Uint8Array(part.reduce((n, c) => n + c.length, 0)); let o = 0; for (const c of part) { buf.set(c, o); o += c.length; }
+          sb.appendBuffer(buf);
+          if (!started) { started = true; player.play().catch(err => fail(new Error('Sound was blocked by the browser. Tap Sound or Hear a sample, then try again.'))); }
+        } else if (st.ended) { try { ms.endOfStream(); } catch (e) {} }
+      };
+      sb.addEventListener('updateend', pump); st.wake = pump; pump();
+    }, {once: true});
+  });
 }
 function playBlob(b) {
   return new Promise((done, fail) => {
@@ -502,13 +542,18 @@ function playBlob(b) {
   });
 }
 const noTags = t => t.replace(/\[[^\]]{1,24}\]\s*/g, '');
-function elSay(text, id, queue, fast) {
-  const m = fast ? 'eleven_flash_v2_5' : (keys.elModel || 'eleven_v3');
-  const clip = cached(m === 'eleven_v3' ? text : noTags(text), id, m)
-    .catch(err => m !== 'eleven_multilingual_v2' ? elFetch(noTags(text), id, 'eleven_multilingual_v2').catch(() => { throw err; }) : Promise.reject(err));
-  if (!queue) { player.pause(); elChain = Promise.resolve(); elGen++; }
+const wait = ms => new Promise(r => setTimeout(r, ms));
+// o: {queue, fast, stream, speed, pause (ms of silence before this clip)}
+function elSay(text, id, o = {}) {
+  const m = o.fast ? 'eleven_flash_v2_5' : (keys.elModel || 'eleven_v3');
+  const t = m === 'eleven_v3' ? text : noTags(text);
+  const fallback = err => m !== 'eleven_multilingual_v2' ? elFetch(noTags(text), id, 'eleven_multilingual_v2', o.speed).catch(() => { throw err; }) : Promise.reject(err);
+  let play;
+  if (o.stream) { const st = elStream(t, id, m, o.speed); play = () => playStream(st).catch(err => fallback(err).then(playBlob)); }
+  else { const clip = cached(t, id, m, o.speed).catch(fallback); play = () => clip.then(playBlob); }
+  if (!o.queue) { player.pause(); elChain = Promise.resolve(); elGen++; }
   const g = elGen;
-  const run = elChain.catch(() => {}).then(() => clip).then(b => g === elGen ? playBlob(b) : undefined);
+  const run = elChain.catch(() => {}).then(() => g === elGen && o.pause ? wait(o.pause) : 0).then(() => g === elGen ? play() : undefined);
   run.catch(err => { console.warn(err); toast(String(err.message || err)); });
   elChain = run.catch(() => {});
   return run;
@@ -538,7 +583,7 @@ $('setT').onclick = async () => {
   const note = $('setNote'); note.textContent = 'Testing...';
   const parts = [];
   if (keys.anthropic) { try { const r = await apiSampler()('Reply with exactly: Game on.', {}); parts.push('Claude key works (' + clean(r.text) + ')'); } catch (err) { parts.push('Claude key failed: ' + (err.message || err.code || err)); } }
-  if (keys.eleven && keys.voices[0]) { try { await elSay('[excited] One hundred and eighty! Get in there!', keys.voices[0].id, false); parts.push('ElevenLabs voice played'); setSound(true); } catch (err) { parts.push('ElevenLabs failed: ' + err.message); } }
+  if (keys.eleven && keys.voices[0]) { try { await elSay('[excited] One hundred and eighty! Get in there!', keys.voices[0].id, {}); parts.push('ElevenLabs voice played'); setSound(true); } catch (err) { parts.push('ElevenLabs failed: ' + err.message); } }
   note.textContent = parts.join('. ') || 'Add a key first.';
 };
 $('setb').onclick = openSettings;
@@ -553,7 +598,7 @@ function dartWords(d) {
   if (d.seg === 25) return d.mult === 2 ? 'Bullseye!' : 'Outer bull.';
   return ({1: '', 2: 'Double ', 3: 'Treble '})[d.mult] + d.seg + (d.mult === 3 ? '!' : '.');
 }
-const totalWords = t => t === 180 ? 'ONE HUNDRED AND EIGHTY!' : t === 0 ? 'No score.' : t === 100 ? 'One hundred!' : t > 100 ? 'One hundred and ' + (t - 100) + '!' : t + '.';
+const totalWords = t => t === 180 ? '[shouting] ONE HUNDRED... AND EIGHTYYY!' : t === 0 ? 'No score.' : t === 100 ? 'One hundred!' : t > 100 ? '[excited] One hundred... and ' + (t - 100) + '!' : t + '.';
 function callScore(s) {
   const last = st.events[st.events.length - 1];
   if (!last || last.t !== 'dart') return;
@@ -561,18 +606,19 @@ function callScore(s) {
   if (s.cur !== prev.cur && !prev.turn.over) return;
   const d = s.turn.darts[s.turn.darts.length - 1]; if (!d) return;
   const p = s.players[s.cur], left = 3 - s.turn.darts.length;
-  let say = dartWords(d);
+  let say = dartWords(d), after = '';
   const fresh = s.feed.slice(prev.feed.length).map(f => f.t);
   if (st.cfg.game === 'x01') {
     if (s.turn.bust) say += ' Bust!';
     else if (s.winner == null && left > 0) {
       const co = D.checkout(p.score, left, st.cfg.doubleOut);
       if (co && p.score <= 170) say += ` ${p.score} left${co.length === 1 ? ', ' + co.map(x => dartWords(x).replace(/[.!]/g, '')).join(' ') + ' for the leg' : ''}.`;
-    } else if (s.winner == null) say += ' ' + (!aiOn() && fresh.length ? fresh[0] : totalWords(p.turnStart - p.score));
+    } else if (s.winner == null) after = !aiOn() && fresh.length ? fresh[0] : totalWords(p.turnStart - p.score);
   } else if (!aiOn() && fresh.length) say += ' ' + fresh.join(' ');
   else if (st.cfg.game === 'cricket' && fresh.length && s.winner == null) say += ' ' + (d.seg === 25 ? 'Bull' : d.seg + 's') + ' closed.';
   else if (st.cfg.game === 'killer' && fresh.length && s.winner == null) say += ' ' + fresh[fresh.length - 1];
   speakLine(say, Object.assign(comVoice(), {fast: true}), false);
+  if (after) speakLine(after, Object.assign(comVoice(), {speed: 0.9, pause: 700}), true);
 }
 
 /* ---------- controls ---------- */
