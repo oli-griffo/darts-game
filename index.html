@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Oche darts scorer</title>
+<meta name="claude:search" content="A darts scoring app for playing on a real dartboard at home. Tap where each dart landed on an on-screen board and it scores 301, 501, Cricket, Around the Clock and Killer, suggests checkouts and what to aim for, and adds live TV-style commentary read aloud. A big-screen scoreboard view can be opened on a TV or projector and follows the game live. Like a smart dartboard or a pub darts scoreboard.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;800&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#14120f;--panel:#1f1c17;--line:#38332a;--ink:#f4ecd8;--dim:#a99f8b;--red:#e0352b;--green:#18a060;--aim:#46d3ff;--cream:#efe3c3}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+button{font:600 16px Barlow,system-ui,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 16px;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--aim);outline-offset:2px}
+button.go{background:var(--red);border-color:var(--red);color:#fff}
+.num,h1,h2,.big{font-family:"Barlow Condensed",Barlow,sans-serif}
+header{display:flex;align-items:center;gap:8px;padding:10px max(16px,env(safe-area-inset-left,0px));border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{margin:0;font-size:26px;font-weight:800;line-height:1.05;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header h1 small{font-weight:500;color:var(--dim);font-size:18px;margin-left:6px}
+header button{padding:0 12px}
+@media(max-width:560px){header h1{flex-basis:100%}}
+header button[aria-pressed=true]{border-color:var(--aim);color:var(--aim)}
+main{display:grid;gap:16px;padding:16px max(16px,env(safe-area-inset-left,0px)) 24px;max-width:1240px;margin:0 auto;grid-template-columns:minmax(0,1fr);grid-template-areas:"now" "board" "ctl" "scores"}
+#now{grid-area:now}#bd{grid-area:board}#ctl{grid-area:ctl}#scores{grid-area:scores}
+@media(min-width:860px){main{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);grid-template-areas:"board now" "board scores" "ctl scores";align-items:start}}
+#now{background:var(--panel);border-radius:16px;padding:16px 18px;border:1px solid var(--line)}
+.who{display:flex;justify-content:space-between;gap:8px;color:var(--dim);font-size:16px}
+.who b{color:var(--ink);font-size:20px}
+.big{font-size:clamp(72px,18vw,120px);font-weight:800;line-height:1;margin:4px 0 8px;letter-spacing:-1px}
+.slots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.slot{border:1px dashed var(--line);border-radius:10px;height:52px;display:grid;place-items:center;font:700 26px "Barlow Condensed",sans-serif;color:var(--dim)}
+.slot.on{border:1px solid var(--ink);color:var(--ink);background:#2a261f}
+.slot.on.new{animation:pop .35s ease-out}
+.bust .slot.on{border-color:var(--red);color:var(--red)}
+@keyframes pop{from{transform:scale(1.25)}to{transform:none}}
+.aim{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;margin-top:12px;min-height:40px}
+.aim span{font:700 22px "Barlow Condensed",sans-serif;padding:2px 10px;border-radius:8px;background:var(--aim);color:#06232e}
+.aim span+span{background:transparent;color:var(--aim);border:2px solid var(--aim)}
+.aim em{font-style:normal;color:var(--dim)}
+.say{margin:10px 0 0;font-size:17px;min-height:26px;color:var(--cream)}
+.say{height:5.8em;overflow:hidden}
+body.tv .say{height:auto}
+.say b{display:block;font:600 13px Barlow,sans-serif;color:var(--dim)}
+.say b:empty{display:none}
+.say.live span::after{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-left:6px;vertical-align:middle}
+#bd{position:relative;max-width:560px;width:100%;justify-self:center}
+#bd svg{display:block;width:100%;height:auto;touch-action:manipulation;user-select:none;-webkit-user-select:none;cursor:crosshair}
+.w{stroke:#bdb5a3;stroke-width:.8}
+.aim1{fill:rgba(70,211,255,.45);stroke:var(--aim);stroke-width:4;pointer-events:none}
+.aim2{fill:rgba(70,211,255,.15);stroke:var(--aim);stroke-width:2;stroke-dasharray:6 5;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){.aim1{animation:glow 1.4s ease-in-out infinite alternate}}
+@keyframes glow{from{opacity:1}to{opacity:.45}}
+.flash{fill:#fff;opacity:0;pointer-events:none}
+.flash.go{animation:fl .45s ease-out}
+@keyframes fl{from{opacity:.75}to{opacity:0}}
+.lbl{fill:var(--ink);font:700 19px "Barlow Condensed",sans-serif;text-anchor:middle;dominant-baseline:central;pointer-events:none}
+.mk circle{fill:var(--aim);stroke:#06232e;stroke-width:2}
+.mk text{fill:#06232e;font:800 12px Barlow,sans-serif;text-anchor:middle;dominant-baseline:central}
+#ctl{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:8px;max-width:560px;width:100%;justify-self:center}
+#ctl button{min-height:56px;font-size:18px}
+#scores{display:grid;gap:8px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.row.cur{border-color:var(--ink);box-shadow:inset 4px 0 0 var(--red)}
+.row.out{opacity:.45}
+.row .n{font-weight:600;font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .s{color:var(--dim);font-size:14px}
+.row .v{font:800 40px/1 "Barlow Condensed",sans-serif;grid-row:span 2}
+.bar{height:6px;border-radius:3px;background:var(--line);grid-column:1/-1;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--green)}
+.lives{display:flex;gap:4px}
+.lives i{width:12px;height:12px;border-radius:50%;background:var(--red)}
+.lives i.gone{background:var(--line)}
+table.ck{width:100%;border-collapse:collapse;background:var(--panel);border-radius:12px;overflow:hidden;font:700 20px "Barlow Condensed",sans-serif;text-align:center}
+.ck th,.ck td{padding:6px 4px;border-bottom:1px solid var(--line)}
+.ck th{font:600 15px Barlow,sans-serif;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:8em}
+.ck th.cur{color:var(--ink);box-shadow:inset 0 -3px 0 var(--red)}
+.ck td.t{color:var(--cream);background:#29251e;width:3.5em}
+.ck td.x{color:var(--green)}
+.ck tr.pts td{font-size:26px}
+dialog{background:var(--bg);color:var(--ink);border:0;padding:0;width:100%;max-width:640px;max-height:100%;border-radius:16px}
+dialog::backdrop{background:rgba(0,0,0,.7)}
+.sheet{padding:20px max(16px,4vw)}
+.sheet h2{font-size:36px;line-height:1.05;margin:0 0 14px;font-weight:800}
+.sheet h3{font:600 15px Barlow,sans-serif;color:var(--dim);margin:18px 0 8px}
+.games{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:8px}
+.games button{text-align:left;padding:10px 14px;height:auto;display:block}
+.games button b{display:block;font:800 24px "Barlow Condensed",sans-serif}
+.games button span{color:var(--dim);font-weight:400;font-size:14px}
+.games button[aria-pressed=true]{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}
+.seg{display:flex;flex-wrap:wrap;gap:8px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.pl{display:flex;gap:8px;margin-bottom:8px}
+.pl input{flex:1;font:16px Barlow,sans-serif;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:0 12px;min-height:44px}
+.foot{display:flex;gap:8px;justify-content:space-between;margin-top:22px;flex-wrap:wrap}
+.note{color:var(--dim);font-size:14px;margin:10px 0 0}
+.win{text-align:center}
+.win .big{color:var(--red)}
+/* big screen */
+body.tv header h1{font-size:34px}
+body.tv #ctl,body.tv .hide-tv{display:none}
+body.tv #bd svg{cursor:default}
+@media(min-width:860px){
+ body.tv main{max-width:none;grid-template-columns:minmax(0,1fr) auto minmax(0,.8fr);grid-template-areas:"now board scores";gap:24px;align-items:start}
+ body.tv #bd{width:min(40vw,calc(100vh - 110px));max-width:none}
+ body.tv #now{padding:24px 32px}
+ body.tv .big{font-size:clamp(120px,13vw,280px)}
+ body.tv .who b{font-size:clamp(28px,3vw,52px)}body.tv .who{font-size:22px}
+ body.tv .slot{height:clamp(60px,7vw,110px);font-size:clamp(32px,3.4vw,60px)}
+ body.tv .aim span{font-size:clamp(30px,3vw,56px);padding:4px 16px}body.tv .aim em{font-size:24px}
+ body.tv .say{font-size:clamp(22px,2vw,34px)}
+ body.tv .row .v{font-size:clamp(40px,3.6vw,64px)}body.tv .row .n{font-size:24px}
+ body.tv table.ck{font-size:clamp(20px,2vw,34px)}body.tv .ck th{font-size:18px}
+}
+.sync{font-size:14px;color:var(--dim)}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="ttl">Darts</h1>
+  <span class="sync" id="sync"></span>
+  <button id="voice" aria-pressed="false" title="Read scores and commentary out loud">Sound off</button>
+  <button id="tvb" aria-pressed="false">Big screen</button>
+  <button id="setb" class="hide-tv">Settings</button>
+  <button id="newb" class="hide-tv">New game</button>
+</header>
+<main>
+  <section id="now" aria-live="polite">
+    <div class="who"><b id="who">Player</b><span id="rnd"></span></div>
+    <div class="big" id="big">501</div>
+    <div class="slots" id="slots"></div>
+    <div class="aim" id="aim"></div>
+    <p class="say" id="sayP"><b id="sayby"></b><span id="say"></span></p>
+  </section>
+  <div id="bd"><svg id="board" viewBox="-225 -225 450 450" role="img" aria-label="Dartboard: tap where your dart landed"></svg></div>
+  <div id="ctl">
+    <button id="miss">Miss</button>
+    <button id="undo">Undo</button>
+    <button id="next" class="go">Next</button>
+  </div>
+  <section id="scores"></section>
+</main>
+
+<dialog id="setup"><form class="sheet" id="sf" method="dialog">
+  <h2>New game</h2>
+  <h3>Game</h3>
+  <div class="games" id="games"></div>
+  <div id="opts"></div>
+  <h3>Commentary</h3>
+  <div class="seg" id="coms"></div>
+  <h3>Commentator's voice</h3>
+  <div class="seg" id="vps"></div>
+  <button type="button" id="hear" style="margin-top:8px">Hear a sample</button>
+  <h3>Players</h3>
+  <div id="pls"></div>
+  <button type="button" id="addp">Add player</button>
+  <div class="foot"><button type="button" id="cancel">Cancel</button><button class="go" id="start">Start game</button></div>
+  <p class="note">Rings on the tap board are drawn wider than a real board so they are easy to hit with a finger.</p>
+</form></dialog>
+
+<dialog id="setD"><form class="sheet" id="setF" method="dialog">
+  <h2>Voice and AI settings</h2>
+  <p class="note">Keys are saved only in this browser on this device. They are never sent anywhere except to Anthropic and ElevenLabs.</p>
+  <h3>Claude API key, for live commentary</h3>
+  <div class="pl"><input id="kA" type="password" autocomplete="off" placeholder="sk-ant-..." aria-label="Claude API key"></div>
+  <h3>ElevenLabs API key</h3>
+  <div class="pl"><input id="kE" type="password" autocomplete="off" placeholder="ElevenLabs key" aria-label="ElevenLabs API key"></div>
+  <h3>ElevenLabs voices (name and voice ID)</h3>
+  <div id="elv"></div>
+  <button type="button" id="addv">Add a voice</button>
+  <h3>ElevenLabs model</h3>
+  <div class="seg" id="elm"></div>
+  <p class="note" id="setNote"></p>
+  <div class="foot"><button type="button" id="setX">Cancel</button><button type="button" id="setT">Save and test</button><button class="go" id="setS">Save</button></div>
+</form></dialog>
+
+<dialog id="winD"><div class="sheet win">
+  <h2 id="winT"></h2>
+  <div class="big" id="winB"></div>
+  <div id="winS"></div>
+  <div class="foot"><button id="wUndo">Undo last dart</button><button id="wNew">New game</button><button class="go" id="wRe">Rematch</button></div>
+</div></dialog>
+
+<script src="engine.js"></script>
+<script src="voices.js"></script>
+<script>
+{
+const D = window.Darts;
+const $ = id => document.getElementById(id);
+const esc = v => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const KEY = 'oche.v1';
+const R = {bull:14, obull:30, tIn:104, tOut:128, dIn:162, dOut:186, num:206};
+const INFO = {
+  x01: ['301 / 501', 'Count down to exactly zero. Checkouts suggested.'],
+  cricket: ['Cricket', 'Close 15 to 20 and the bull. Score on open ones.'],
+  clock: ['Around the Clock', 'Hit 1 to 20 in order, then the bull.'],
+  killer: ['Killer', 'Hit your own double, then take everyone else out.'],
+};
+
+let st = null, voice = false, lastSeen = 0, isTV = false, room = null, remoteAt = 0;
+let vp = 'claude:rounded';
+try { vp = localStorage.getItem('oche.vp') || vp; } catch (e) {}
+let com = 'dez', aiSay = null, sampler = null, tts = null, aiCtl = null, said = [];
+try { com = localStorage.getItem('oche.com') || 'dez'; } catch (e) {}
+if (com !== 'off' && !window.VOICES[com]) com = 'dez';
+
+/* ---------- state ---------- */
+function load() {
+  const hot = window.claude?.hot?.data;
+  if (hot && hot.cfg) return hot;
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.cfg && D.GAMES[s.cfg.game]) return s; } catch (e) {}
+  return null;
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {}
+  if (room && !isTV) { const at = Date.now(); try { room.emit('state', {st, at, say: aiSay}); room.presence({st, at, say: aiSay}); } catch (e) {} }
+}
+window.claude?.hot?.snapshot?.(() => st);
+
+function dispatch(e) {
+  if (!st || isTV) return;
+  const s = D.play(st.cfg, st.events);
+  if (s.winner != null) return;
+  st.events.push(e); save(); render(true);
+  const a = D.play(st.cfg, st.events);
+  if ((!s.turn.over && a.turn.over) || a.winner != null) commentate(s, a);
+}
+
+/* ---------- board ---------- */
+const P = (r, a) => [(r * Math.cos(a * Math.PI / 180)).toFixed(2), (r * Math.sin(a * Math.PI / 180)).toFixed(2)];
+function sector(r1, r2, a1, a2) {
+  const [x1,y1]=P(r1,a1),[x2,y2]=P(r2,a1),[x3,y3]=P(r2,a2),[x4,y4]=P(r1,a2);
+  return `M${x1} ${y1}L${x2} ${y2}A${r2} ${r2} 0 0 1 ${x3} ${y3}L${x4} ${y4}A${r1} ${r1} 0 0 0 ${x1} ${y1}Z`;
+}
+const ring = r => `M${r} 0A${r} ${r} 0 1 0 ${-r} 0A${r} ${r} 0 1 0 ${r} 0Z`;
+const donut = (r1, r2) => ring(r2) + `M${r1} 0A${r1} ${r1} 0 1 1 ${-r1} 0A${r1} ${r1} 0 1 1 ${r1} 0Z`;
+function regionPath(d) {
+  if (d.seg === 25) return d.mult === 2 ? ring(R.bull) : donut(R.bull, R.obull);
+  const k = D.ORDER.indexOf(d.seg), a1 = k * 18 - 99, a2 = a1 + 18;
+  const rr = {0:[R.obull,R.dOut],1:[R.obull,R.dIn],2:[R.dIn,R.dOut],3:[R.tIn,R.tOut]}[d.mult];
+  return sector(rr[0], rr[1], a1, a2);
+}
+function drawBoard() {
+  let h = `<circle r="222" fill="#0b0a08"/><circle r="${R.dOut+1}" fill="#bdb5a3"/>`;
+  D.ORDER.forEach((n, k) => {
+    const a1 = k * 18 - 99, a2 = a1 + 18, dark = k % 2 === 0;
+    const sc = dark ? '#1b1a17' : '#efe3c3', rc = dark ? '#d62f2a' : '#12925a';
+    h += `<path class="w" fill="${sc}" d="${sector(R.obull,R.tIn,a1,a2)}"/><path class="w" fill="${rc}" d="${sector(R.tIn,R.tOut,a1,a2)}"/>`
+       + `<path class="w" fill="${sc}" d="${sector(R.tOut,R.dIn,a1,a2)}"/><path class="w" fill="${rc}" d="${sector(R.dIn,R.dOut,a1,a2)}"/>`;
+    const [x, y] = P(R.num, k * 18 - 90);
+    h += `<text class="lbl" x="${x}" y="${y}">${n}</text>`;
+  });
+  h += `<circle class="w" r="${R.obull}" fill="#12925a"/><circle class="w" r="${R.bull}" fill="#d62f2a"/>`;
+  h += `<g id="aimG"></g><path id="flash" class="flash"/><g id="mk" class="mk"></g>`;
+  $('board').innerHTML = h;
+}
+function hitTest(x, y) {
+  const r = Math.hypot(x, y);
+  if (r <= R.bull) return {seg: 25, mult: 2};
+  if (r <= R.obull) return {seg: 25, mult: 1};
+  if (r > R.dOut) return {seg: 0, mult: 0};
+  let a = Math.atan2(y, x) * 180 / Math.PI + 90 + 9; a = ((a % 360) + 360) % 360;
+  const seg = D.ORDER[Math.floor(a / 18)];
+  const mult = r > R.dIn ? 2 : (r >= R.tIn && r <= R.tOut) ? 3 : 1;
+  return {seg, mult};
+}
+$('board').addEventListener('pointerdown', ev => {
+  if (isTV || !st) return;
+  ev.preventDefault();
+  const svg = $('board'), pt = svg.createSVGPoint();
+  pt.x = ev.clientX; pt.y = ev.clientY;
+  const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+  if (Math.hypot(p.x, p.y) > 222) return;
+  const d = hitTest(p.x, p.y);
+  if (d.mult) { const f = $('flash'); f.setAttribute('d', regionPath(d)); f.classList.remove('go'); void f.getBBox(); f.classList.add('go'); }
+  dispatch({t: 'dart', seg: d.seg, mult: d.mult, x: Math.round(p.x), y: Math.round(p.y)});
+});
+
+/* ---------- render ---------- */
+function render(fresh) {
+  if (!st) return;
+  const s = D.play(st.cfg, st.events), G = s.G, p = s.players[s.cur], h = D.hint(s);
+  const nm = G.name(st.cfg);
+  $('ttl').innerHTML = esc(nm) + (st.cfg.game === 'x01' && st.cfg.doubleOut ? '<small>double out</small>' : '');
+  document.title = nm + ' · Oche';
+  $('who').textContent = p.name;
+  $('rnd').textContent = 'Round ' + s.round;
+  $('big').textContent = G.big(p, s);
+  const n = s.turn.darts.length;
+  $('slots').innerHTML = [0,1,2].map(i => { const d = s.turn.darts[i]; return d ? `<div class="slot on${fresh && i === n - 1 ? ' new' : ''}">${esc(D.label(d))}</div>` : `<div class="slot">${i + 1}</div>`; }).join('');
+  $('now').classList.toggle('bust', s.turn.bust);
+  $('aim').innerHTML = h.aim.map(d => `<span>${esc(d.mult === 0 ? 'Any ' + d.seg : D.label(d))}</span>`).join('') + (h.text ? `<em>${esc(h.text)}</em>` : '');
+  showSay(s);
+  // board overlays
+  $('aimG').innerHTML = h.aim.map((d, i) => `<path class="${i ? 'aim2' : 'aim1'}" d="${regionPath(d)}"/>`).join('');
+  $('mk').innerHTML = s.turn.darts.map((d, i) => d.x == null ? '' : `<g><circle cx="${+d.x}" cy="${+d.y}" r="9"/><text x="${+d.x}" y="${+d.y}">${i + 1}</text></g>`).join('');
+  // controls
+  const nx = s.players[nextIdx(s)];
+  $('next').textContent = s.turn.over ? 'Next: ' + nx.name : (n ? 'End turn' : 'Skip turn');
+  $('undo').disabled = !st.events.length;
+  // scores
+  $('scores').innerHTML = st.cfg.game === 'cricket' ? cricketTable(s) : s.players.map(q => rowHTML(s, q)).join('');
+  // voice
+  if (fresh && voice) callScore(s);
+  lastSeen = s.feed.length;
+  // win
+  const wd = $('winD');
+  if (s.winner != null) {
+    const w = s.players[s.winner];
+    $('winT').textContent = w.name + ' wins';
+    $('winB').textContent = st.cfg.game === 'x01' ? s.players[s.winner].visits.length + 1 + ' visits' : nm;
+    $('winS').innerHTML = s.players.map(q => `<p>${esc(q.name)}: ${esc(G.big(q, s))}, ${esc(G.sub(q, s))}</p>`).join('');
+    if (!wd.open && !isTV) wd.showModal();
+  } else if (wd.open) wd.close();
+}
+function nextIdx(s) {
+  let i = s.cur;
+  do { i = (i + 1) % s.players.length; } while (s.G.alive && !s.G.alive(s.players[i]) && i !== s.cur);
+  return i;
+}
+function rowHTML(s, q) {
+  const G = s.G, cur = q.i === s.cur && s.winner == null;
+  let extra = '';
+  if (st.cfg.game === 'clock') extra = `<div class="bar"><i style="width:${Math.min(100, (q.target - 1) / 21 * 100).toFixed(0)}%"></i></div>`;
+  if (st.cfg.game === 'x01') extra = `<div class="bar"><i style="width:${((1 - q.score / st.cfg.start) * 100).toFixed(0)}%"></i></div>`;
+  let v = esc(G.big(q, s));
+  if (st.cfg.game === 'killer') v = `<div class="lives">${Array.from({length: st.cfg.lives}, (_, i) => `<i class="${i < q.lives ? '' : 'gone'}"></i>`).join('')}</div>`;
+  return `<div class="row${cur ? ' cur' : ''}${q.out ? ' out' : ''}"><div class="n">${esc(q.name)}</div><div class="v">${v}</div><div class="s">${esc(G.sub(q, s))}</div>${extra}</div>`;
+}
+function cricketTable(s) {
+  const mk = m => m >= 3 ? '⊗' : m === 2 ? '✕' : m === 1 ? '/' : '';
+  const head = `<tr><th></th>${s.players.map(q => `<th class="${q.i === s.cur ? 'cur' : ''}">${esc(q.name)}</th>`).join('')}</tr>`;
+  const rows = D.CRICKET.map(n => `<tr><td class="t">${n === 25 ? 'Bull' : n}</td>${s.players.map(q => `<td class="${q.marks[n] >= 3 ? 'x' : ''}">${mk(q.marks[n])}</td>`).join('')}</tr>`).join('');
+  return `<table class="ck">${head}${rows}<tr class="pts"><td class="t">Pts</td>${s.players.map(q => `<td>${q.points}</td>`).join('')}</tr></table>`;
+}
+
+/* ---------- commentary ---------- */
+function sayValid() {
+  if (!aiSay || !st) return false;
+  const n = st.events.length, last = st.events[n - 1];
+  return n === aiSay.n || (n === aiSay.n + 1 && last && last.t === 'next');
+}
+function showSay(s) {
+  const ai = sayValid() && aiSay.text;
+  $('say').textContent = ai ? aiSay.text : D.lastLine(s);
+  $('sayby').textContent = ai ? aiSay.by : '';
+  $('sayP').classList.toggle('live', !!(ai && aiSay.live));
+}
+function setSay(o) { aiSay = o; if (st) showSay(D.play(st.cfg, st.events)); }
+function dartsWords(ds) { return ds.map(d => !d.mult ? 'miss' : d.seg === 25 ? (d.mult === 2 ? 'bullseye (50)' : 'outer bull (25)') : ({1: 'single', 2: 'double', 3: 'treble'})[d.mult] + ' ' + d.seg).join(', '); }
+function board(s) {
+  const G = s.G;
+  if (st.cfg.game === 'cricket') return s.players.map(q => `${q.name}: ${q.points} pts, marks ` + D.CRICKET.map(n => (n === 25 ? 'Bull' : n) + '=' + q.marks[n]).join(' ')).join('\n');
+  return s.players.map(q => `${q.name}: ${G.big(q, s)}${st.cfg.game === 'killer' ? ' lives, number ' + q.num + (q.killer ? ' (killer)' : '') + (q.out ? ' OUT' : '') : st.cfg.game === 'clock' ? ' is next target' : ' left'} (${G.sub(q, s)})`).join('\n');
+}
+function rulesLine() {
+  const c = st.cfg;
+  return ({x01: `${c.start}, ${c.doubleOut ? 'double out' : 'straight out'}${c.doubleIn ? ', double in' : ''}`, cricket: 'Cricket (close 15-20 and bull, score on numbers you have closed)', clock: 'Around the Clock (1 to 20 in order then bull' + (c.skip ? ', doubles and trebles skip ahead' : '') + ')', killer: `Killer (hit your own double to become a killer, then doubles of others' numbers take lives; ${c.lives} lives)`})[c.game];
+}
+function commentate(before, s, intro) {
+  if (com === 'off') return;
+  const V = window.VOICES[com];
+  let facts;
+  if (intro) facts = `The match is about to start. Game: ${rulesLine()}. Players in throwing order: ${st.cfg.players.join(', ')}. Welcome the viewers and introduce it in one or two sentences.`;
+  else {
+    const p = s.players[s.cur], t = s.turn;
+    const total = st.cfg.game === 'x01' ? (t.bust ? 'BUST, score goes back to ' + p.score : 'visit total ' + (p.turnStart - p.score) + ', now on ' + p.score) : '';
+    const events = s.feed.filter(f => f.turn === s.turnId).map(f => f.t).join(' ');
+    let nextUp = '';
+    if (s.winner == null) {
+      const ns = D.play(st.cfg, st.events.concat({t: 'next'})), nq = ns.players[ns.cur], h = D.hint(ns);
+      nextUp = `Next to throw: ${nq.name} (${ns.G.big(nq, ns)}${st.cfg.game === 'x01' ? ' left' : ''}). Suggested: ${h.aim.map(d => D.label(d)).join(' ')} ${h.text}.`;
+    }
+    facts = `Game: ${rulesLine()}. Round ${s.round}.
+Visit just thrown by ${p.name}: ${dartsWords(t.darts)}. ${total}
+What happened: ${events || 'nothing notable'}
+${s.winner != null ? 'RESULT: ' + s.players[s.winner].name + ' HAS WON THE GAME. Call the winning moment.' : nextUp}
+Scoreboard:
+${board(s)}`;
+  }
+  const prompt = `${V.prompt}
+
+Call this moment live, for viewers watching. Use only the facts below; never invent scores, darts or players. Reply with only the words you say aloud: one or two short sentences, at most 30 words. No emoji, no stage directions, no quotation marks, no name label.${tagHint()}
+
+${facts}
+
+Lines you said recently (do not repeat them or their openings):
+${said.slice(-6).join('\n') || 'none'}`;
+  const n = st.events.length, by = V.name;
+  const ask = sampler || apiSampler();
+  if (!ask) return; // no AI here: the built-in lines show instead
+  aiCtl?.abort(); const ctl = aiCtl = new AbortController();
+  ask(prompt, {modelTier: 'quick', signal: ctl.signal, cache: false, onText: ({text}) => { if (ctl === aiCtl && text && text !== 'Thinking...') setSay({text: clean(text), by, n, live: true}); }})
+    .then(r => {
+      if (ctl !== aiCtl) return;
+      const text = clean(r.text || '');
+      if (!text) return;
+      said.push(text); setSay({text, by, n}); save();
+      if (voice) speakLine(String(r.text).replace(/^["'\s]+|["'\s]+$/g, ''), comVoice(V), true);
+    })
+    .catch(err => { if (err && err.code === 'not_granted') { sampler = null; setSay(null); } else if (err && err.name !== 'AbortError') console.warn('commentary failed', err); });
+}
+const clean = t => String(t).replace(/\[[^\]]{1,24}\]\s*/g, '').replace(/^["'\s]+|["'\s]+$/g, '').replace(/\s+/g, ' ').slice(0, 280);
+
+/* ---------- speech: Claude voice if offered, else the browser's ---------- */
+// Commentator voice: a Claude voice (forced to British English) or a British voice built into the device.
+const CLAUDE_VOICES = ['rounded', 'buttery', 'airy', 'glassy'];
+function ukVoices() {
+  try {
+    const all = speechSynthesis.getVoices().filter(v => /^en[-_]GB/i.test(v.lang));
+    const rank = v => (/male|daniel|arthur|oliver|george|rocko|reed|eddy/i.test(v.name) && !/female/i.test(v.name) ? 0 : 1);
+    return all.sort((a, b) => rank(a) - rank(b)).slice(0, 4);
+  } catch (e) { return []; }
+}
+function speakLine(text, opt = {}, queue) {
+  const pick = opt.voice || 'claude:rounded';
+  if (pick.startsWith('el:') && keys.eleven) { elSay(text, pick.slice(3), queue); return; }
+  text = text.replace(/\[[^\]]{1,24}\]\s*/g, '');
+  if (tts && !pick.startsWith('device:')) {
+    const v = pick.replace('claude:', ''), line = [{text, rate: opt.rate, language: 'en'}];
+    if (CLAUDE_VOICES.includes(v)) line[0].voice = v;
+    (queue ? tts.add(line) : tts.speak(line)).catch(() => {});
+    return;
+  }
+  if (!('speechSynthesis' in window)) return;
+  try {
+    const u = new SpeechSynthesisUtterance(text), vs = ukVoices();
+    u.lang = 'en-GB'; u.rate = opt.rate || 1;
+    u.voice = vs.find(v => 'device:' + v.name === pick) || vs[0] || null;
+    if (!queue) speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  } catch (e) {}
+}
+/* ---------- your own keys: Claude API and ElevenLabs ---------- */
+let keys = {anthropic: '', eleven: '', elModel: 'eleven_v3', voices: []};
+try { Object.assign(keys, JSON.parse(localStorage.getItem('oche.keys')) || {}); } catch (e) {}
+const usingV3 = () => vp.startsWith('el:') && keys.eleven && keys.elModel === 'eleven_v3';
+const tagHint = () => usingV3() ? ' You may add at most two ElevenLabs audio tags in square brackets to direct your delivery, such as [excited], [shouting], [chuckles], [whispers] or [dramatic pause].' : '';
+let sdk = null;
+function apiSampler() {
+  if (!keys.anthropic) return null;
+  return async (prompt, opts = {}) => {
+    sdk = sdk || import('https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.20.0/+esm');
+    const Anthropic = (await sdk).default;
+    const client = new Anthropic({apiKey: keys.anthropic, dangerouslyAllowBrowser: true});
+    const r = await client.beta.messages.create({
+      model: 'claude-opus-5-5', max_tokens: 4000,
+      betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+      output_config: {effort: 'low'},
+      messages: [{role: 'user', content: prompt}],
+    }, {signal: opts.signal});
+    if (r.stop_reason === 'refusal') throw {code: 'refusal'};
+    return {text: r.content.filter(b => b.type === 'text').map(b => b.text).join(' ')};
+  };
+}
+// ElevenLabs: fetch clips in parallel, play them in order through one unlocked audio element.
+const player = new Audio();
+let elChain = Promise.resolve();
+function unlockAudio() { try { player.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='; player.play().catch(() => {}); } catch (e) {} }
+async function elFetch(text, id, model) {
+  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(id)}?output_format=mp3_44100_128`, {
+    method: 'POST', headers: {'xi-api-key': keys.eleven, 'Content-Type': 'application/json', Accept: 'audio/mpeg'},
+    body: JSON.stringify({text, model_id: model, voice_settings: {stability: model === 'eleven_v3' ? 0.5 : 0.3, similarity_boost: 0.8, style: 0.6, use_speaker_boost: true}}),
+  });
+  if (!res.ok) throw new Error('ElevenLabs ' + res.status + ': ' + (await res.text()).slice(0, 200));
+  return res.blob();
+}
+function elSay(text, id, queue) {
+  const m = keys.elModel || 'eleven_v3';
+  const spoken = m === 'eleven_v3' ? text : text.replace(/\[[^\]]{1,24}\]\s*/g, '');
+  const clip = elFetch(spoken, id, m).catch(err => m !== 'eleven_multilingual_v2' ? elFetch(text.replace(/\[[^\]]{1,24}\]\s*/g, ''), id, 'eleven_multilingual_v2') : Promise.reject(err));
+  if (!queue) { player.pause(); elChain = Promise.resolve(); }
+  const run = elChain.then(() => clip).then(b => new Promise(done => {
+    const url = URL.createObjectURL(b); player.src = url;
+    player.onended = player.onerror = () => { URL.revokeObjectURL(url); done(); };
+    player.play().catch(done);
+  })).catch(err => { console.warn(err); $('setNote') && ($('setNote').textContent = String(err.message || err)); });
+  elChain = run;
+  return run;
+}
+
+/* settings dialog */
+const EL_MODELS = [['eleven_v3', 'v3, most expressive'], ['eleven_multilingual_v2', 'Multilingual v2'], ['eleven_flash_v2_5', 'Flash v2.5, fastest']];
+let kd = null;
+function openSettings() { kd = JSON.parse(JSON.stringify(keys)); if (!kd.voices.length) kd.voices.push({name: 'Dez Harlow', id: ''}); $('kA').value = kd.anthropic; $('kE').value = kd.eleven; $('setNote').textContent = ''; drawSettings(); $('setD').showModal(); }
+function drawSettings() {
+  $('elv').innerHTML = kd.voices.map((v, i) => `<div class="pl"><input id="vn${i}" data-vn="${i}" value="${esc(v.name)}" placeholder="Name" aria-label="Voice ${i + 1} name"><input id="vi${i}" data-vi="${i}" value="${esc(v.id)}" placeholder="Voice ID" aria-label="Voice ${i + 1} ID"><button type="button" data-vr="${i}" aria-label="Remove voice ${i + 1}">Remove</button></div>`).join('');
+  $('elm').innerHTML = EL_MODELS.map(([k, l]) => `<button type="button" data-elm="${k}" aria-pressed="${kd.elModel === k}">${l}</button>`).join('');
+}
+$('setF').addEventListener('input', e => { const t = e.target; if (t.dataset.vn) kd.voices[+t.dataset.vn].name = t.value; if (t.dataset.vi) kd.voices[+t.dataset.vi].id = t.value.trim(); });
+$('setF').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.vr) { kd.voices.splice(+b.dataset.vr, 1); drawSettings(); } if (b.dataset.elm) { kd.elModel = b.dataset.elm; drawSettings(); } });
+$('addv').onclick = () => { kd.voices.push({name: 'Voice ' + (kd.voices.length + 1), id: ''}); drawSettings(); };
+function saveKeys() {
+  kd.anthropic = $('kA').value.trim(); kd.eleven = $('kE').value.trim(); kd.voices = kd.voices.filter(v => v.id);
+  keys = kd; try { localStorage.setItem('oche.keys', JSON.stringify(keys)); } catch (e) {}
+  if (keys.eleven && keys.voices.length && !vp.startsWith('el:')) { vp = 'el:' + keys.voices[0].id; try { localStorage.setItem('oche.vp', vp); } catch (e) {} }
+}
+$('setX').onclick = () => $('setD').close();
+$('setS').onclick = e => { e.preventDefault(); saveKeys(); $('setD').close(); };
+$('setT').onclick = async () => {
+  saveKeys(); kd = JSON.parse(JSON.stringify(keys)); drawSettings(); unlockAudio();
+  const note = $('setNote'); note.textContent = 'Testing...';
+  const parts = [];
+  if (keys.anthropic) { try { const r = await apiSampler()('Reply with exactly: Game on.', {}); parts.push('Claude key works (' + clean(r.text) + ')'); } catch (err) { parts.push('Claude key failed: ' + (err.message || err.code || err)); } }
+  if (keys.eleven && keys.voices[0]) { try { await elSay('[excited] One hundred and eighty! Get in there!', keys.voices[0].id, false); parts.push('ElevenLabs voice played'); } catch (err) { parts.push('ElevenLabs failed: ' + err.message); } }
+  note.textContent = parts.join('. ') || 'Add a key first.';
+};
+$('setb').onclick = openSettings;
+
+const comVoice = V => ({voice: vp, rate: V?.tts?.rate || 1});
+// The referee calls the visit total; with AI off, the built-in lines are read too.
+function callScore(s) {
+  const lines = com === 'off' || !sampler ? s.feed.slice(lastSeen).map(f => f.t) : [];
+  const prev = D.play(st.cfg, st.events.slice(0, -1));
+  if (st.cfg.game === 'x01' && s.turn.over && !prev.turn.over && !s.turn.bust && s.winner == null && s.cur === prev.cur) {
+    const p = s.players[s.cur]; lines.unshift(String(p.turnStart - p.score));
+  }
+  lines.forEach((l, i) => speakLine(l.replace('EEE', ''), i ? comVoice() : {voice: tts ? 'claude:glassy' : vp, rate: 1}, i > 0));
+}
+
+/* ---------- controls ---------- */
+$('miss').onclick = () => dispatch({t: 'dart', seg: 0, mult: 0});
+$('next').onclick = () => dispatch({t: 'next'});
+$('undo').onclick = undo;
+function undo() { if (!st || !st.events.length) return; st.events.pop(); save(); render(false); }
+$('voice').onclick = () => {
+  unlockAudio();
+  voice = !voice; $('voice').setAttribute('aria-pressed', voice); $('voice').textContent = voice ? 'Sound on' : 'Sound off';
+  if (voice) speakLine('Game on', comVoice()); else { tts?.stop?.(); try { speechSynthesis.cancel(); } catch (e) {} }
+};
+$('tvb').onclick = () => { location.hash = isTV ? '' : 'tv'; };
+function route() {
+  isTV = location.hash === '#tv';
+  document.body.classList.toggle('tv', isTV);
+  $('tvb').setAttribute('aria-pressed', isTV);
+  $('tvb').textContent = isTV ? 'Exit big screen' : 'Big screen';
+  if (isTV && $('winD').open) $('winD').close();
+  if (isTV && document.fullscreenElement == null) document.documentElement.requestFullscreen?.().catch(() => {});
+  render(false);
+}
+addEventListener('hashchange', route);
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || document.querySelector('dialog[open]')) return;
+  if ((e.key === 'z' && (e.ctrlKey || e.metaKey)) || e.key === 'Backspace') { e.preventDefault(); undo(); }
+  else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dispatch({t: 'next'}); }
+  else if (e.key === 'm') dispatch({t: 'dart', seg: 0, mult: 0});
+});
+
+/* ---------- setup ---------- */
+let draft = null;
+function openSetup() {
+  const c = st?.cfg;
+  draft = {com, vp, game: c?.game || 'x01', start: c?.start || 501, doubleOut: c?.doubleOut ?? true, doubleIn: c?.doubleIn ?? false, skip: c?.skip ?? false, lives: c?.lives || 3,
+           players: c ? [...c.players] : ['Player 1', 'Player 2']};
+  drawSetup(); $('setup').showModal();
+}
+function drawSetup() {
+  $('games').innerHTML = Object.keys(INFO).map(g => `<button type="button" data-g="${g}" aria-pressed="${draft.game === g}"><b>${INFO[g][0]}</b><span>${INFO[g][1]}</span></button>`).join('');
+  const tog = (k, on, label) => `<button type="button" data-k="${k}" aria-pressed="${on}">${label}</button>`;
+  let o = '';
+  if (draft.game === 'x01') o = `<h3>Start from</h3><div class="seg">${[301, 501, 701].map(v => `<button type="button" data-start="${v}" aria-pressed="${draft.start === v}">${v}</button>`).join('')}</div>
+      <h3>Rules</h3><div class="seg">${tog('doubleOut', draft.doubleOut, 'Finish on a double')}${tog('doubleIn', draft.doubleIn, 'Start on a double')}</div>`;
+  if (draft.game === 'clock') o = `<h3>Rules</h3><div class="seg">${tog('skip', draft.skip, 'Doubles and trebles jump ahead')}</div>`;
+  if (draft.game === 'killer') o = `<h3>Lives</h3><div class="seg">${[3, 5].map(v => `<button type="button" data-lives="${v}" aria-pressed="${draft.lives === v}">${v} lives</button>`).join('')}</div>`;
+  $('opts').innerHTML = o;
+  $('coms').innerHTML = Object.entries(window.VOICES).map(([k, v]) => `<button type="button" data-com="${k}" aria-pressed="${draft.com === k}">${esc(v.name)}, ${esc(v.tag)}</button>`).join('')
+    + `<button type="button" data-com="off" aria-pressed="${draft.com === 'off'}">Built-in lines only</button>`;
+  const opts = (keys.eleven ? keys.voices.map(v => ['el:' + v.id, v.name + ' (ElevenLabs)']) : []).concat(tts ? [['claude:mine', 'Your own Claude voice']].concat(CLAUDE_VOICES.map(v => ['claude:' + v, 'Claude ' + v])) : []).concat(ukVoices().map(v => ['device:' + v.name, v.name.replace(/\(.*\)/, '').trim() + ' (this device)']));
+  if (!opts.some(o => o[0] === draft.vp) && opts.length) draft.vp = opts[0][0];
+  $('vps').innerHTML = opts.length ? opts.map(([k, l]) => `<button type="button" data-vp="${esc(k)}" aria-pressed="${draft.vp === k}">${esc(l)}</button>`).join('') : '<p class="note">No voices on this device.</p>';
+  $('pls').innerHTML = draft.players.map((n, i) => `<div class="pl"><input id="pn${i}" data-i="${i}" value="${esc(n)}" maxlength="16" aria-label="Player ${i + 1} name"><button type="button" data-rm="${i}" aria-label="Remove player ${i + 1}" ${draft.players.length < 2 ? 'disabled' : ''}>Remove</button></div>`).join('');
+  $('addp').disabled = draft.players.length >= 8;
+  $('start').disabled = draft.game === 'killer' && draft.players.length < 2;
+}
+$('sf').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.g) draft.game = b.dataset.g;
+  else if (b.dataset.k) draft[b.dataset.k] = !draft[b.dataset.k];
+  else if (b.dataset.start) draft.start = +b.dataset.start;
+  else if (b.dataset.lives) draft.lives = +b.dataset.lives;
+  else if (b.dataset.rm) draft.players.splice(+b.dataset.rm, 1);
+  else if (b.dataset.com) draft.com = b.dataset.com;
+  else if (b.dataset.vp) draft.vp = b.dataset.vp;
+  else return;
+  drawSetup();
+});
+$('sf').addEventListener('input', e => { if (e.target.dataset.i) draft.players[+e.target.dataset.i] = e.target.value; });
+$('addp').onclick = () => { draft.players.push('Player ' + (draft.players.length + 1)); drawSetup(); $('pn' + (draft.players.length - 1)).select(); };
+$('cancel').onclick = () => { if (st) $('setup').close(); };
+$('setup').addEventListener('cancel', e => { if (!st) e.preventDefault(); });
+$('start').onclick = e => {
+  e.preventDefault();
+  const players = draft.players.map((n, i) => n.trim() || 'Player ' + (i + 1));
+  const cfg = {game: draft.game, players};
+  if (draft.game === 'x01') Object.assign(cfg, {start: draft.start, doubleOut: draft.doubleOut, doubleIn: draft.doubleIn});
+  if (draft.game === 'clock') cfg.skip = draft.skip;
+  if (draft.game === 'killer') { cfg.lives = draft.lives; cfg.nums = shuffle(D.ORDER.slice()).slice(0, players.length); }
+  com = draft.com; vp = draft.vp; try { localStorage.setItem('oche.com', com); localStorage.setItem('oche.vp', vp); } catch (e) {}
+  st = {cfg, events: []}; said = []; aiSay = null; save(); $('setup').close(); $('winD').open && $('winD').close(); render(false);
+  commentate(null, null, true);
+};
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+$('newb').onclick = openSetup;
+$('hear').onclick = () => {
+  const V = window.VOICES[draft.com] || window.VOICES.dez;
+  unlockAudio(); vp = draft.vp; try { localStorage.setItem('oche.vp', vp); } catch (e) {}
+  speakLine('[excited] One hundred and forty!', {voice: tts && !vp.startsWith('el:') ? 'claude:glassy' : vp, rate: 1});
+  speakLine("[chuckles] Lovely rhythm there. That leaves eighty-one, and you just know where this dart is going. [dramatic pause] Treble fifteen, double eighteen, and the room holds its breath.", comVoice(V), true);
+};
+$('wNew').onclick = () => { $('winD').close(); openSetup(); };
+$('wUndo').onclick = () => { $('winD').close(); undo(); };
+$('wRe').onclick = () => {
+  const c = st.cfg, rot = a => a.slice(1).concat(a[0]);
+  const cfg = Object.assign({}, c, {players: rot(c.players)});
+  if (c.nums) cfg.nums = rot(c.nums);
+  st = {cfg, events: []}; aiSay = null; save(); $('winD').close(); render(false);
+  commentate(null, null, true);
+};
+
+/* ---------- live sync to a second screen ---------- */
+function valid(x) {
+  if (!x || !x.cfg || !D.GAMES[x.cfg.game] || !Array.isArray(x.cfg.players) || !Array.isArray(x.events)) return null;
+  const c = x.cfg, players = c.players.slice(0, 8).map(n => String(n).slice(0, 16));
+  if (!players.length) return null;
+  const cfg = {game: c.game, players, start: [301, 501, 701].includes(c.start) ? c.start : 501, doubleOut: !!c.doubleOut, doubleIn: !!c.doubleIn, skip: !!c.skip, lives: c.lives === 5 ? 5 : 3,
+               nums: Array.isArray(c.nums) ? c.nums.slice(0, 8).map(n => Math.max(1, Math.min(20, n | 0))) : players.map((_, i) => i + 1)};
+  const events = x.events.slice(0, 3000).map(e => e && e.t === 'next' ? {t: 'next'} : {t: 'dart', seg: e?.seg | 0, mult: Math.max(0, Math.min(3, e?.mult | 0)), x: e?.x == null ? undefined : +e.x || 0, y: e?.y == null ? undefined : +e.y || 0});
+  return {cfg, events};
+}
+function adopt(msg) {
+  if (!isTV || !msg || !(msg.at > remoteAt)) return;
+  const v = valid(msg.st); if (!v) return;
+  remoteAt = msg.at; st = v;
+  const sy = msg.say;
+  const ns = sy && typeof sy.text === 'string' ? {text: sy.text.slice(0, 280), by: String(sy.by || '').slice(0, 40), n: sy.n | 0, live: !!sy.live} : null;
+  const fresh = ns && !ns.live && (!aiSay || aiSay.text !== ns.text);
+  aiSay = ns; render(true);
+  if (fresh && voice) { const V = Object.values(window.VOICES).find(v => v.name === ns.by); speakLine(ns.text, comVoice(V), true); }
+}
+window.claude?.use?.('room').then(r => {
+  room = r; if (!room) return;
+  $('sync').textContent = 'Live';
+  room.on('state', adopt);
+  room.onPeers(peers => { for (const p of (peers || [])) adopt(p?.presence || p?.state || p); });
+  if (!isTV && st) save();
+}).catch(() => {});
+
+window.claude?.use?.('sample').then(x => { sampler = x || null; }).catch(() => {});
+window.claude?.use?.('tts').then(x => { tts = x || null; if ($('setup').open) drawSetup(); }).catch(() => {});
+try { speechSynthesis.onvoiceschanged = () => { if ($('setup').open) drawSetup(); }; } catch (e) {}
+
+/* ---------- start ---------- */
+drawBoard();
+st = load();
+if (st) { route(); } else { route(); openSetup(); }
+}
+</script>
+</body>
+</html>
