@@ -65,7 +65,7 @@
 
   /* ---------- commentary (stub; can be swapped for AI later) ---------- */
   const LINES = {
-    '180': ['ONE HUNDRED AND EIGHTYYY!', 'Maximum! Somebody call the neighbours.', 'Three in the bed. Frame that one.'],
+    '180': ['ONE HUNDRED AND EIGHTY!', 'Maximum! Somebody call the neighbours.', 'Three in the bed. Frame that one.'],
     ton: ['Ton-plus. Lovely stuff.', 'Big visit, {n}. The board felt that.', 'Now we’re cooking.'],
     '26': ['26. Bed and breakfast, the most British score there is.', 'The classic 26. Tea and toast, anyone?'],
     low: ['Single figures. We’ll call that a sighter.', 'Hmm. The wall is safe, at least.'],

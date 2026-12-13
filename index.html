@@ -384,7 +384,7 @@ ${board(s)}`;
   }
   const prompt = `${V.prompt}
 
-Call this moment live, for viewers watching. Use only the facts below; never invent scores, darts or players. Reply with only the words you say aloud: one or two short sentences, at most 30 words. No emoji, no stage directions, no quotation marks, no name label.${tagHint()}
+Call this moment live, for viewers watching. Each dart has already been called out one by one, so do not list the darts again; react to the visit as a whole${st.cfg.game === 'x01' ? ' and, for a big visit, shout the total the way a TV caller would (once only)' : ''}. Use only the facts below; never invent scores, darts or players. Reply with only the words you say aloud: one or two short sentences, at most 30 words. No emoji, no stage directions, no quotation marks, no name label.${tagHint()}
 
 ${facts}
 
@@ -418,7 +418,7 @@ function ukVoices() {
 }
 function speakLine(text, opt = {}, queue) {
   const pick = opt.voice || 'claude:rounded';
-  if (pick.startsWith('el:') && keys.eleven) { elSay(text, pick.slice(3), queue); return; }
+  if (pick.startsWith('el:') && keys.eleven) { elSay(text, pick.slice(3), queue, opt.fast); return; }
   text = text.replace(/\[[^\]]{1,24}\]\s*/g, '');
   if (tts && !pick.startsWith('device:')) {
     const v = pick.replace('claude:', ''), line = [{text, rate: opt.rate, language: 'en'}];
@@ -460,11 +460,17 @@ function apiSampler() {
 // ElevenLabs: fetch clips in parallel and play them in order. Phones only allow sound that
 // starts from a tap, so the first tap unlocks both an <audio> element and Web Audio.
 const player = new Audio();
-let elChain = Promise.resolve(), actx = null, tTimer = 0;
+let elChain = Promise.resolve(), actx = null, tTimer = 0, elGen = 0;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(tTimer); tTimer = setTimeout(() => t.classList.remove('on'), 7000); }
 function unlockAudio() {
   try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); const b = actx.createBuffer(1, 1, 22050), s = actx.createBufferSource(); s.buffer = b; s.connect(actx.destination); s.start(0); } catch (e) {}
   try { player.muted = true; player.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQQAAAAAAAAA'; const p = player.play(); p && p.then(() => { player.pause(); player.muted = false; }).catch(() => { player.muted = false; }); } catch (e) {}
+}
+const clipCache = new Map();
+function cached(text, id, m) {
+  const k = m + '|' + id + '|' + text;
+  if (!clipCache.has(k)) { const p = elFetch(text, id, m); clipCache.set(k, p); p.catch(() => clipCache.delete(k)); }
+  return clipCache.get(k);
 }
 async function elFetch(text, id, model) {
   const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(id)}?output_format=mp3_44100_128`, {
@@ -494,12 +500,13 @@ function playBlob(b) {
   });
 }
 const noTags = t => t.replace(/\[[^\]]{1,24}\]\s*/g, '');
-function elSay(text, id, queue) {
-  const m = keys.elModel || 'eleven_v3';
-  const clip = elFetch(m === 'eleven_v3' ? text : noTags(text), id, m)
+function elSay(text, id, queue, fast) {
+  const m = fast ? 'eleven_flash_v2_5' : (keys.elModel || 'eleven_v3');
+  const clip = cached(m === 'eleven_v3' ? text : noTags(text), id, m)
     .catch(err => m !== 'eleven_multilingual_v2' ? elFetch(noTags(text), id, 'eleven_multilingual_v2').catch(() => { throw err; }) : Promise.reject(err));
-  if (!queue) { player.pause(); elChain = Promise.resolve(); }
-  const run = elChain.catch(() => {}).then(() => clip).then(playBlob);
+  if (!queue) { player.pause(); elChain = Promise.resolve(); elGen++; }
+  const g = elGen;
+  const run = elChain.catch(() => {}).then(() => clip).then(b => g === elGen ? playBlob(b) : undefined);
   run.catch(err => { console.warn(err); toast(String(err.message || err)); });
   elChain = run.catch(() => {});
   return run;
@@ -535,13 +542,33 @@ $('setb').onclick = openSettings;
 
 const comVoice = V => ({voice: vp, rate: V?.tts?.rate || 1});
 // The referee calls the visit total; with AI off, the built-in lines are read too.
+// The caller: a quick call after every dart, in the commentator's voice. With AI commentary
+// on, the commentator covers the end of the visit, so nothing is said twice.
+const aiOn = () => com !== 'off' && !!(sampler || keys.anthropic);
+function dartWords(d) {
+  if (!d.mult) return 'Missed.';
+  if (d.seg === 25) return d.mult === 2 ? 'Bullseye!' : 'Outer bull.';
+  return ({1: '', 2: 'Double ', 3: 'Treble '})[d.mult] + d.seg + (d.mult === 3 ? '!' : '.');
+}
 function callScore(s) {
-  const lines = com === 'off' || !sampler ? s.feed.slice(lastSeen).map(f => f.t) : [];
+  const last = st.events[st.events.length - 1];
+  if (!last || last.t !== 'dart') return;
   const prev = D.play(st.cfg, st.events.slice(0, -1));
-  if (st.cfg.game === 'x01' && s.turn.over && !prev.turn.over && !s.turn.bust && s.winner == null && s.cur === prev.cur) {
-    const p = s.players[s.cur]; lines.unshift(String(p.turnStart - p.score));
-  }
-  lines.forEach((l, i) => speakLine(l.replace('EEE', ''), i ? comVoice() : {voice: tts ? 'claude:glassy' : vp, rate: 1}, i > 0));
+  if (s.cur !== prev.cur && !prev.turn.over) return;
+  const d = s.turn.darts[s.turn.darts.length - 1]; if (!d) return;
+  const p = s.players[s.cur], left = 3 - s.turn.darts.length;
+  let say = dartWords(d);
+  const fresh = s.feed.slice(prev.feed.length).map(f => f.t);
+  if (st.cfg.game === 'x01') {
+    if (s.turn.bust) say += ' Bust!';
+    else if (s.winner == null && left > 0) {
+      const co = D.checkout(p.score, left, st.cfg.doubleOut);
+      if (co && p.score <= 170) say += ` ${p.score} left${co.length === 1 ? ', ' + co.map(x => dartWords(x).replace(/[.!]/g, '')).join(' ') + ' for the leg' : ''}.`;
+    } else if (s.winner == null && !aiOn()) say += ' ' + (fresh.length ? fresh[0] : String(p.turnStart - p.score));
+  } else if (!aiOn() && fresh.length) say += ' ' + fresh.join(' ');
+  else if (st.cfg.game === 'cricket' && fresh.length && s.winner == null) say += ' ' + (d.seg === 25 ? 'Bull' : d.seg + 's') + ' closed.';
+  else if (st.cfg.game === 'killer' && fresh.length && s.winner == null) say += ' ' + fresh[fresh.length - 1];
+  speakLine(say, Object.assign(comVoice(), {fast: true}), false);
 }
 
 /* ---------- controls ---------- */
