@@ -114,6 +114,8 @@ body.tv #bd svg{cursor:default}
  body.tv table.ck{font-size:clamp(20px,2vw,34px)}body.tv .ck th{font-size:18px}
 }
 .sync{font-size:14px;color:var(--dim)}
+#toast{position:fixed;left:16px;right:16px;bottom:16px;z-index:9;background:var(--red);color:#fff;border-radius:12px;padding:12px 16px;font-weight:600;display:none}
+#toast.on{display:block}
 </style>
 </head>
 <body>
@@ -182,6 +184,7 @@ body.tv #bd svg{cursor:default}
   <div class="foot"><button id="wUndo">Undo last dart</button><button id="wNew">New game</button><button class="go" id="wRe">Rematch</button></div>
 </div></dialog>
 
+<div id="toast" role="alert"></div>
 <script src="engine.js"></script>
 <script src="voices.js"></script>
 <script>
@@ -454,29 +457,51 @@ function apiSampler() {
     return {text: r.content.filter(b => b.type === 'text').map(b => b.text).join(' ')};
   };
 }
-// ElevenLabs: fetch clips in parallel, play them in order through one unlocked audio element.
+// ElevenLabs: fetch clips in parallel and play them in order. Phones only allow sound that
+// starts from a tap, so the first tap unlocks both an <audio> element and Web Audio.
 const player = new Audio();
-let elChain = Promise.resolve();
-function unlockAudio() { try { player.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='; player.play().catch(() => {}); } catch (e) {} }
+let elChain = Promise.resolve(), actx = null, tTimer = 0;
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(tTimer); tTimer = setTimeout(() => t.classList.remove('on'), 7000); }
+function unlockAudio() {
+  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); const b = actx.createBuffer(1, 1, 22050), s = actx.createBufferSource(); s.buffer = b; s.connect(actx.destination); s.start(0); } catch (e) {}
+  try { player.muted = true; player.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQQAAAAAAAAA'; const p = player.play(); p && p.then(() => { player.pause(); player.muted = false; }).catch(() => { player.muted = false; }); } catch (e) {}
+}
 async function elFetch(text, id, model) {
   const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(id)}?output_format=mp3_44100_128`, {
     method: 'POST', headers: {'xi-api-key': keys.eleven, 'Content-Type': 'application/json', Accept: 'audio/mpeg'},
     body: JSON.stringify({text, model_id: model, voice_settings: {stability: model === 'eleven_v3' ? 0.5 : 0.3, similarity_boost: 0.8, style: 0.6, use_speaker_boost: true}}),
   });
-  if (!res.ok) throw new Error('ElevenLabs ' + res.status + ': ' + (await res.text()).slice(0, 200));
-  return res.blob();
+  if (!res.ok) { let m = ''; try { const j = await res.json(); m = j.detail?.message || j.detail?.status || JSON.stringify(j.detail || j); } catch (e) {} throw new Error('ElevenLabs said ' + res.status + (m ? ': ' + m : '')); }
+  const b = await res.blob();
+  if (!b.size) throw new Error('ElevenLabs sent back no audio');
+  return b;
 }
+function playBlob(b) {
+  return new Promise((done, fail) => {
+    const url = URL.createObjectURL(b);
+    player.muted = false; player.src = url;
+    player.onended = () => { URL.revokeObjectURL(url); done(); };
+    player.onerror = () => { URL.revokeObjectURL(url); fail(new Error('The phone could not play the audio')); };
+    player.play().catch(async err => {
+      URL.revokeObjectURL(url);
+      try { // fall back to Web Audio, unlocked by an earlier tap
+        if (!actx) throw err;
+        await actx.resume();
+        const buf = await actx.decodeAudioData(await b.arrayBuffer());
+        const s = actx.createBufferSource(); s.buffer = buf; s.connect(actx.destination); s.onended = done; s.start(0);
+      } catch (e) { fail(new Error('Sound was blocked by the browser. Tap Sound or Hear a sample, then try again.')); }
+    });
+  });
+}
+const noTags = t => t.replace(/\[[^\]]{1,24}\]\s*/g, '');
 function elSay(text, id, queue) {
   const m = keys.elModel || 'eleven_v3';
-  const spoken = m === 'eleven_v3' ? text : text.replace(/\[[^\]]{1,24}\]\s*/g, '');
-  const clip = elFetch(spoken, id, m).catch(err => m !== 'eleven_multilingual_v2' ? elFetch(text.replace(/\[[^\]]{1,24}\]\s*/g, ''), id, 'eleven_multilingual_v2') : Promise.reject(err));
+  const clip = elFetch(m === 'eleven_v3' ? text : noTags(text), id, m)
+    .catch(err => m !== 'eleven_multilingual_v2' ? elFetch(noTags(text), id, 'eleven_multilingual_v2').catch(() => { throw err; }) : Promise.reject(err));
   if (!queue) { player.pause(); elChain = Promise.resolve(); }
-  const run = elChain.then(() => clip).then(b => new Promise(done => {
-    const url = URL.createObjectURL(b); player.src = url;
-    player.onended = player.onerror = () => { URL.revokeObjectURL(url); done(); };
-    player.play().catch(done);
-  })).catch(err => { console.warn(err); $('setNote') && ($('setNote').textContent = String(err.message || err)); });
-  elChain = run;
+  const run = elChain.catch(() => {}).then(() => clip).then(playBlob);
+  run.catch(err => { console.warn(err); toast(String(err.message || err)); });
+  elChain = run.catch(() => {});
   return run;
 }
 
@@ -503,7 +528,7 @@ $('setT').onclick = async () => {
   const note = $('setNote'); note.textContent = 'Testing...';
   const parts = [];
   if (keys.anthropic) { try { const r = await apiSampler()('Reply with exactly: Game on.', {}); parts.push('Claude key works (' + clean(r.text) + ')'); } catch (err) { parts.push('Claude key failed: ' + (err.message || err.code || err)); } }
-  if (keys.eleven && keys.voices[0]) { try { await elSay('[excited] One hundred and eighty! Get in there!', keys.voices[0].id, false); parts.push('ElevenLabs voice played'); } catch (err) { parts.push('ElevenLabs failed: ' + err.message); } }
+  if (keys.eleven && keys.voices[0]) { try { await elSay('[excited] One hundred and eighty! Get in there!', keys.voices[0].id, false); parts.push('ElevenLabs voice played'); setSound(true); } catch (err) { parts.push('ElevenLabs failed: ' + err.message); } }
   note.textContent = parts.join('. ') || 'Add a key first.';
 };
 $('setb').onclick = openSettings;
@@ -524,11 +549,17 @@ $('miss').onclick = () => dispatch({t: 'dart', seg: 0, mult: 0});
 $('next').onclick = () => dispatch({t: 'next'});
 $('undo').onclick = undo;
 function undo() { if (!st || !st.events.length) return; st.events.pop(); save(); render(false); }
+function setSound(on) {
+  voice = on; $('voice').setAttribute('aria-pressed', on); $('voice').textContent = on ? 'Sound on' : 'Sound off';
+  try { localStorage.setItem('oche.sound', on ? '1' : ''); } catch (e) {}
+}
 $('voice').onclick = () => {
-  unlockAudio();
-  voice = !voice; $('voice').setAttribute('aria-pressed', voice); $('voice').textContent = voice ? 'Sound on' : 'Sound off';
-  if (voice) speakLine('Game on', comVoice()); else { tts?.stop?.(); try { speechSynthesis.cancel(); } catch (e) {} }
+  unlockAudio(); setSound(!voice);
+  if (voice) speakLine('Game on!', comVoice()); else { tts?.stop?.(); player.pause(); try { speechSynthesis.cancel(); } catch (e) {} }
 };
+try { if (localStorage.getItem('oche.sound')) setSound(true); } catch (e) {}
+// Any tap re-unlocks audio, so sound keeps working after the phone sleeps.
+document.addEventListener('pointerdown', () => { if (voice && actx && actx.state !== 'running') actx.resume().catch(() => {}); }, true);
 $('tvb').onclick = () => { location.hash = isTV ? '' : 'tv'; };
 function route() {
   isTV = location.hash === '#tv';
