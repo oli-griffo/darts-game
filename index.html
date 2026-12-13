@@ -171,7 +171,9 @@ body.tv #bd svg{cursor:default}
   <h3>ElevenLabs voices (name and voice ID)</h3>
   <div id="elv"></div>
   <button type="button" id="addv">Add a voice</button>
-  <h3>ElevenLabs model</h3>
+  <h3>Commentary brain</h3>
+  <div class="seg" id="brn"></div>
+  <h3>ElevenLabs model for commentary</h3>
   <div class="seg" id="elm"></div>
   <p class="note" id="setNote"></p>
   <div class="foot"><button type="button" id="setX">Cancel</button><button type="button" id="setT">Save and test</button><button class="go" id="setS">Save</button></div>
@@ -384,7 +386,7 @@ ${board(s)}`;
   }
   const prompt = `${V.prompt}
 
-Call this moment live, for viewers watching. Each dart has already been called out one by one, so do not list the darts again; react to the visit as a whole${st.cfg.game === 'x01' ? ' and, for a big visit, shout the total the way a TV caller would (once only)' : ''}. Use only the facts below; never invent scores, darts or players. Reply with only the words you say aloud: one or two short sentences, at most 30 words. No emoji, no stage directions, no quotation marks, no name label.${tagHint()}
+Call this moment live, for viewers watching. Each dart has already been called out one by one, so do not list the darts again; react to the visit as a whole${st.cfg.game === 'x01' ? '. The caller has already shouted the visit total, so do not say the total number again' : ''}. Use only the facts below; never invent scores, darts or players. Reply with only the words you say aloud: one or two short punchy sentences, at most 20 words. No emoji, no stage directions, no quotation marks, no name label.${tagHint()}
 
 ${facts}
 
@@ -436,23 +438,23 @@ function speakLine(text, opt = {}, queue) {
   } catch (e) {}
 }
 /* ---------- your own keys: Claude API and ElevenLabs ---------- */
-let keys = {anthropic: '', eleven: '', elModel: 'eleven_v3', voices: []};
+let keys = {anthropic: '', eleven: '', elModel: 'eleven_v3', brain: 'fast', voices: []};
 try { Object.assign(keys, JSON.parse(localStorage.getItem('oche.keys')) || {}); } catch (e) {}
 const usingV3 = () => vp.startsWith('el:') && keys.eleven && keys.elModel === 'eleven_v3';
 const tagHint = () => usingV3() ? ' You may add at most two ElevenLabs audio tags in square brackets to direct your delivery, such as [excited], [shouting], [chuckles], [whispers] or [dramatic pause].' : '';
 let sdk = null;
+const loadSdk = () => (sdk = sdk || import('https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.20.0/+esm'));
+if (keys.anthropic) loadSdk().catch(() => { sdk = null; });
 function apiSampler() {
   if (!keys.anthropic) return null;
   return async (prompt, opts = {}) => {
-    sdk = sdk || import('https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.20.0/+esm');
-    const Anthropic = (await sdk).default;
+    const Anthropic = (await loadSdk()).default;
     const client = new Anthropic({apiKey: keys.anthropic, dangerouslyAllowBrowser: true});
-    const r = await client.beta.messages.create({
-      model: 'claude-opus-5-5', max_tokens: 4000,
-      betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
-      output_config: {effort: 'low'},
-      messages: [{role: 'user', content: prompt}],
-    }, {signal: opts.signal});
+    // Fast: Claude Haiku 5.5 with thinking off, for quick live lines. Best: Claude Opus 5.5.
+    const req = keys.brain === 'best'
+      ? {model: 'claude-opus-5-5', max_tokens: 4000, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default', output_config: {effort: 'low'}}
+      : {model: 'claude-haiku-5-5', max_tokens: 300, thinking: {type: 'disabled'}, output_config: {effort: 'low'}};
+    const r = await (req.betas ? client.beta.messages : client.messages).create(Object.assign(req, {messages: [{role: 'user', content: prompt}]}), {signal: opts.signal});
     if (r.stop_reason === 'refusal') throw {code: 'refusal'};
     return {text: r.content.filter(b => b.type === 'text').map(b => b.text).join(' ')};
   };
@@ -518,10 +520,11 @@ let kd = null;
 function openSettings() { kd = JSON.parse(JSON.stringify(keys)); if (!kd.voices.length) kd.voices.push({name: 'Dez Harlow', id: ''}); $('kA').value = kd.anthropic; $('kE').value = kd.eleven; $('setNote').textContent = ''; drawSettings(); $('setD').showModal(); }
 function drawSettings() {
   $('elv').innerHTML = kd.voices.map((v, i) => `<div class="pl"><input id="vn${i}" data-vn="${i}" value="${esc(v.name)}" placeholder="Name" aria-label="Voice ${i + 1} name"><input id="vi${i}" data-vi="${i}" value="${esc(v.id)}" placeholder="Voice ID" aria-label="Voice ${i + 1} ID"><button type="button" data-vr="${i}" aria-label="Remove voice ${i + 1}">Remove</button></div>`).join('');
+  $('brn').innerHTML = [['fast', 'Fast (Claude Haiku)'], ['best', 'Best (Claude Opus, slower)']].map(([k, l]) => `<button type="button" data-brn="${k}" aria-pressed="${(kd.brain || 'fast') === k}">${l}</button>`).join('');
   $('elm').innerHTML = EL_MODELS.map(([k, l]) => `<button type="button" data-elm="${k}" aria-pressed="${kd.elModel === k}">${l}</button>`).join('');
 }
 $('setF').addEventListener('input', e => { const t = e.target; if (t.dataset.vn) kd.voices[+t.dataset.vn].name = t.value; if (t.dataset.vi) kd.voices[+t.dataset.vi].id = t.value.trim(); });
-$('setF').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.vr) { kd.voices.splice(+b.dataset.vr, 1); drawSettings(); } if (b.dataset.elm) { kd.elModel = b.dataset.elm; drawSettings(); } });
+$('setF').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.vr) { kd.voices.splice(+b.dataset.vr, 1); drawSettings(); } if (b.dataset.elm) { kd.elModel = b.dataset.elm; drawSettings(); } if (b.dataset.brn) { kd.brain = b.dataset.brn; drawSettings(); } });
 $('addv').onclick = () => { kd.voices.push({name: 'Voice ' + (kd.voices.length + 1), id: ''}); drawSettings(); };
 function saveKeys() {
   kd.anthropic = $('kA').value.trim(); kd.eleven = $('kE').value.trim(); kd.voices = kd.voices.filter(v => v.id);
@@ -550,6 +553,7 @@ function dartWords(d) {
   if (d.seg === 25) return d.mult === 2 ? 'Bullseye!' : 'Outer bull.';
   return ({1: '', 2: 'Double ', 3: 'Treble '})[d.mult] + d.seg + (d.mult === 3 ? '!' : '.');
 }
+const totalWords = t => t === 180 ? 'ONE HUNDRED AND EIGHTY!' : t === 0 ? 'No score.' : t === 100 ? 'One hundred!' : t > 100 ? 'One hundred and ' + (t - 100) + '!' : t + '.';
 function callScore(s) {
   const last = st.events[st.events.length - 1];
   if (!last || last.t !== 'dart') return;
@@ -564,7 +568,7 @@ function callScore(s) {
     else if (s.winner == null && left > 0) {
       const co = D.checkout(p.score, left, st.cfg.doubleOut);
       if (co && p.score <= 170) say += ` ${p.score} left${co.length === 1 ? ', ' + co.map(x => dartWords(x).replace(/[.!]/g, '')).join(' ') + ' for the leg' : ''}.`;
-    } else if (s.winner == null && !aiOn()) say += ' ' + (fresh.length ? fresh[0] : String(p.turnStart - p.score));
+    } else if (s.winner == null) say += ' ' + (!aiOn() && fresh.length ? fresh[0] : totalWords(p.turnStart - p.score));
   } else if (!aiOn() && fresh.length) say += ' ' + fresh.join(' ');
   else if (st.cfg.game === 'cricket' && fresh.length && s.winner == null) say += ' ' + (d.seg === 25 ? 'Bull' : d.seg + 's') + ' closed.';
   else if (st.cfg.game === 'killer' && fresh.length && s.winner == null) say += ' ' + fresh[fresh.length - 1];
