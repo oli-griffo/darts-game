@@ -390,7 +390,7 @@ ${board(s)}`;
   }
   const prompt = `${V.prompt}${V.levels ? '\n\n' + (V.levels[heat] || V.levels.mild) : ''}
 
-Call this moment live, for viewers watching. Each dart has already been called out one by one, so do not list the darts again; react to the visit as a whole${st.cfg.game === 'x01' ? '. The caller has already shouted the visit total, so do not say the total number again' : ''}. Use only the facts below; never invent scores, darts or players. Reply with only the words you say aloud: one or two short punchy sentences, at most 20 words. No emoji, no stage directions, no quotation marks, no name label.${tagHint()}
+Call this moment live, for viewers watching. Each dart has already been called out one by one, so do not list the darts again; react to the visit as a whole${st.cfg.game === 'x01' ? '. The caller has already shouted the visit total, so do not say the total number again' : ''}. Use only the facts below; never invent scores, darts or players. Reply with only the words you say aloud: one or two short punchy sentences, at most 20 words. No emoji, no stage directions, no quotation marks, no name label.${tagHint(V)}
 
 ${facts}
 
@@ -445,7 +445,7 @@ function speakLine(text, opt = {}, queue) {
 let keys = {anthropic: '', eleven: '', elModel: 'eleven_v3', brain: 'fast', voices: []};
 try { Object.assign(keys, JSON.parse(localStorage.getItem('oche.keys')) || {}); } catch (e) {}
 const usingV3 = () => vp.startsWith('el:') && keys.eleven && keys.elModel === 'eleven_v3';
-const tagHint = () => usingV3() ? ' You may add at most two ElevenLabs audio tags in square brackets to direct your delivery, such as [excited], [shouting], [chuckles], [whispers] or [dramatic pause].' : '';
+const tagHint = V => usingV3() ? ' You may add at most two ElevenLabs audio tags in square brackets to direct your delivery, such as ' + (V?.tags || '[excited], [shouting], [chuckles], [whispers] or [dramatic pause]') + '.' : '';
 let sdk = null;
 const loadSdk = () => (sdk = sdk || import('https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.20.0/+esm'));
 if (keys.anthropic) loadSdk().catch(() => { sdk = null; });
@@ -738,7 +738,7 @@ $('start').onclick = e => {
   commentate(null, null, true);
 };
 // Each commentator keeps their own voice: the one last used with them, else an ElevenLabs
-// voice saved under their first name (for example "Gaz"), else whatever was picked before.
+// voice saved under their first name (for example "Tam"), else whatever was picked before.
 function voiceFor(k, cur) {
   let v = null; try { v = localStorage.getItem('oche.vp.' + k); } catch (e) {}
   if (v) return v;

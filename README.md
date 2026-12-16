@@ -4,7 +4,7 @@ A home darts scorer. Tap where each dart landed on the on-screen board (camera d
 
 - Games: 301/501/701 with checkout hints, Cricket, Around the Clock, Killer
 - Big-screen view for a TV or projector
-- Live AI commentary (Claude) read out by an ElevenLabs voice. Two commentators: Dez Harlow (classic TV darts) and Gaz Thwaite (northern roast, with a Mild or Filthy setting)
+- Live AI commentary (Claude) read out by an ElevenLabs voice. Two commentators: Dez Harlow (classic TV darts) and Tam Ballantyne (Edinburgh comedy roast, with a Mild or Filthy setting)
 
 ## Keys
 
