@@ -151,6 +151,7 @@ body.tv #bd svg{cursor:default}
   <div id="opts"></div>
   <h3>Commentary</h3>
   <div class="seg" id="coms"></div>
+  <div id="heatW"></div>
   <h3>Commentator's voice</h3>
   <div class="seg" id="vps"></div>
   <button type="button" id="hear" style="margin-top:8px">Hear a sample</button>
@@ -209,6 +210,9 @@ try { vp = localStorage.getItem('oche.vp') || vp; } catch (e) {}
 let com = 'dez', aiSay = null, sampler = null, tts = null, aiCtl = null, said = [];
 try { com = localStorage.getItem('oche.com') || 'dez'; } catch (e) {}
 if (com !== 'off' && !window.VOICES[com]) com = 'dez';
+let heat = 'mild';
+try { heat = localStorage.getItem('oche.heat') === 'filthy' ? 'filthy' : 'mild'; } catch (e) {}
+const HEATS = [['mild', 'Mild'], ['filthy', 'Filthy (swearing)']];
 
 /* ---------- state ---------- */
 function load() {
@@ -384,7 +388,7 @@ ${s.winner != null ? 'RESULT: ' + s.players[s.winner].name + ' HAS WON THE GAME.
 Scoreboard:
 ${board(s)}`;
   }
-  const prompt = `${V.prompt}
+  const prompt = `${V.prompt}${V.levels ? '\n\n' + (V.levels[heat] || V.levels.mild) : ''}
 
 Call this moment live, for viewers watching. Each dart has already been called out one by one, so do not list the darts again; react to the visit as a whole${st.cfg.game === 'x01' ? '. The caller has already shouted the visit total, so do not say the total number again' : ''}. Use only the facts below; never invent scores, darts or players. Reply with only the words you say aloud: one or two short punchy sentences, at most 20 words. No emoji, no stage directions, no quotation marks, no name label.${tagHint()}
 
@@ -681,7 +685,7 @@ document.addEventListener('keydown', e => {
 let draft = null;
 function openSetup() {
   const c = st?.cfg;
-  draft = {com, vp, game: c?.game || 'x01', start: c?.start || 501, doubleOut: c?.doubleOut ?? true, doubleIn: c?.doubleIn ?? false, skip: c?.skip ?? false, lives: c?.lives || 3,
+  draft = {com, vp, heat, game: c?.game || 'x01', start: c?.start || 501, doubleOut: c?.doubleOut ?? true, doubleIn: c?.doubleIn ?? false, skip: c?.skip ?? false, lives: c?.lives || 3,
            players: c ? [...c.players] : ['Player 1', 'Player 2']};
   drawSetup(); $('setup').showModal();
 }
@@ -696,6 +700,7 @@ function drawSetup() {
   $('opts').innerHTML = o;
   $('coms').innerHTML = Object.entries(window.VOICES).map(([k, v]) => `<button type="button" data-com="${k}" aria-pressed="${draft.com === k}">${esc(v.name)}, ${esc(v.tag)}</button>`).join('')
     + `<button type="button" data-com="off" aria-pressed="${draft.com === 'off'}">Built-in lines only</button>`;
+  $('heatW').innerHTML = window.VOICES[draft.com]?.levels ? `<h3>How rude</h3><div class="seg">${HEATS.map(([k, l]) => `<button type="button" data-heat="${k}" aria-pressed="${draft.heat === k}">${l}</button>`).join('')}</div>` : '';
   const opts = (keys.eleven ? keys.voices.map(v => ['el:' + v.id, v.name + ' (ElevenLabs)']) : []).concat(tts ? [['claude:mine', 'Your own Claude voice']].concat(CLAUDE_VOICES.map(v => ['claude:' + v, 'Claude ' + v])) : []).concat(ukVoices().map(v => ['device:' + v.name, v.name.replace(/\(.*\)/, '').trim() + ' (this device)']));
   if (!opts.some(o => o[0] === draft.vp) && opts.length) draft.vp = opts[0][0];
   $('vps').innerHTML = opts.length ? opts.map(([k, l]) => `<button type="button" data-vp="${esc(k)}" aria-pressed="${draft.vp === k}">${esc(l)}</button>`).join('') : '<p class="note">No voices on this device.</p>';
@@ -710,7 +715,8 @@ $('sf').addEventListener('click', e => {
   else if (b.dataset.start) draft.start = +b.dataset.start;
   else if (b.dataset.lives) draft.lives = +b.dataset.lives;
   else if (b.dataset.rm) draft.players.splice(+b.dataset.rm, 1);
-  else if (b.dataset.com) draft.com = b.dataset.com;
+  else if (b.dataset.com) { draft.com = b.dataset.com; draft.vp = voiceFor(draft.com, draft.vp); }
+  else if (b.dataset.heat) draft.heat = b.dataset.heat;
   else if (b.dataset.vp) draft.vp = b.dataset.vp;
   else return;
   drawSetup();
@@ -726,17 +732,28 @@ $('start').onclick = e => {
   if (draft.game === 'x01') Object.assign(cfg, {start: draft.start, doubleOut: draft.doubleOut, doubleIn: draft.doubleIn});
   if (draft.game === 'clock') cfg.skip = draft.skip;
   if (draft.game === 'killer') { cfg.lives = draft.lives; cfg.nums = shuffle(D.ORDER.slice()).slice(0, players.length); }
-  com = draft.com; vp = draft.vp; try { localStorage.setItem('oche.com', com); localStorage.setItem('oche.vp', vp); } catch (e) {}
+  com = draft.com; vp = draft.vp; heat = draft.heat;
+  try { localStorage.setItem('oche.com', com); localStorage.setItem('oche.vp', vp); localStorage.setItem('oche.vp.' + com, vp); localStorage.setItem('oche.heat', heat); } catch (e) {}
   st = {cfg, events: []}; said = []; aiSay = null; save(); $('setup').close(); $('winD').open && $('winD').close(); render(false);
   commentate(null, null, true);
 };
+// Each commentator keeps their own voice: the one last used with them, else an ElevenLabs
+// voice saved under their first name (for example "Gaz"), else whatever was picked before.
+function voiceFor(k, cur) {
+  let v = null; try { v = localStorage.getItem('oche.vp.' + k); } catch (e) {}
+  if (v) return v;
+  const first = (window.VOICES[k]?.name || '').split(' ')[0].toLowerCase();
+  const el = first && keys.eleven && keys.voices.find(x => x.name.toLowerCase().includes(first));
+  return el ? 'el:' + el.id : cur;
+}
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 $('newb').onclick = openSetup;
 $('hear').onclick = () => {
   const V = window.VOICES[draft.com] || window.VOICES.dez;
-  unlockAudio(); vp = draft.vp; try { localStorage.setItem('oche.vp', vp); } catch (e) {}
-  speakLine('[excited] One hundred and forty!', {voice: tts && !vp.startsWith('el:') ? 'claude:glassy' : vp, rate: 1});
-  speakLine("[chuckles] Lovely rhythm there. That leaves eighty-one, and you just know where this dart is going. [dramatic pause] Treble fifteen, double eighteen, and the room holds its breath.", comVoice(V), true);
+  unlockAudio(); vp = draft.vp; try { localStorage.setItem('oche.vp', vp); localStorage.setItem('oche.vp.' + draft.com, vp); } catch (e) {}
+  const roast = !!V.levels;
+  speakLine(roast ? 'Twenty-six.' : '[excited] One hundred and forty!', {voice: tts && !vp.startsWith('el:') ? 'claude:glassy' : vp, rate: 1});
+  speakLine((draft.heat === 'filthy' && V.sampleFilthy) || V.sample, comVoice(V), true);
 };
 $('wNew').onclick = () => { $('winD').close(); openSetup(); };
 $('wUndo').onclick = () => { $('winD').close(); undo(); };
